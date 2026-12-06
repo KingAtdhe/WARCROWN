@@ -5,7 +5,7 @@ config_version=5
 
 config/name="WARCROWN"
 config/description="Portrait card battler: lead your Commander, win Banner Hill, crush the enemy castle."
-config/version="0.1.0-p1"
+config/version="0.1.1-p1"
 run/main_scene="res://scenes/menu.tscn"
 config/features=PackedStringArray("4.7", "Mobile")
 config/icon="res://icon.svg"

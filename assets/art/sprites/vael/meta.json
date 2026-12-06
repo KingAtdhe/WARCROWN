@@ -1,0 +1,42 @@
+{
+ "cell": 256,
+ "dirs": [
+  0,
+  45,
+  90,
+  135,
+  180
+ ],
+ "pivot": [
+  128.0,
+  179.72
+ ],
+ "px_per_unit": 73.14285714285714,
+ "anims": {
+  "idle": {
+   "frames": 16,
+   "fps": 8,
+   "loop": true
+  },
+  "walk": {
+   "frames": 12,
+   "fps": 12,
+   "loop": true
+  },
+  "attack": {
+   "frames": 12,
+   "fps": 12,
+   "loop": false
+  },
+  "ult": {
+   "frames": 16,
+   "fps": 12,
+   "loop": false
+  },
+  "death": {
+   "frames": 15,
+   "fps": 12,
+   "loop": false
+  }
+ }
+}

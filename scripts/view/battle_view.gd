@@ -41,6 +41,10 @@ var result_shown := false
 var result_time := 0.0
 var enemy_name := "Lord Harrow"
 var time_scale := 1.0
+# Commanders rendered from the 3D model in Blender (sprite atlases + meta).
+var cmd_sprites := {}
+var cmd_anim := [{"name": "idle", "t": 0.0, "dir": Vector2(0, 1)}, {"name": "idle", "t": 0.0, "dir": Vector2(0, -1)}]
+var corpses: Array = []
 
 # Layout, recomputed every frame from the viewport size.
 var vs := Vector2(720, 1280)
@@ -57,6 +61,8 @@ func _ready() -> void:
 	var seed_value := int(Time.get_unix_time_from_system()) & 0x7FFFFFFF
 	var ai_deck: Array = D.AI_DECKS[seed_value % D.AI_DECKS.size()]
 	var ai_cmd := "kaela" if seed_value % 2 == 0 else "vael"
+	if OS.get_environment("WC_ENEMY_CMD") != "":
+		ai_cmd = OS.get_environment("WC_ENEMY_CMD")
 	enemy_name = ENEMY_NAMES[seed_value % ENEMY_NAMES.size()]
 	demo = OS.get_environment("WC_DEMO") == "1"
 	sim.setup(seed_value, AppState.deck, ai_deck, AppState.commander, ai_cmd)
@@ -83,6 +89,16 @@ func _load_textures() -> void:
 		tex["cmd_%s_0" % key] = load("res://assets/art/commanders/%s_blue.svg" % key)
 		tex["cmd_%s_1" % key] = load("res://assets/art/commanders/%s_red.svg" % key)
 	tex["crest"] = load("res://assets/art/crest.svg")
+	for key in D.COMMANDERS.keys():
+		var mp := "res://assets/art/sprites/%s/meta.json" % key
+		if not ResourceLoader.exists(mp):
+			continue
+		var meta: Dictionary = load(mp).data
+		var tx := {}
+		for a in meta.anims.keys():
+			for t in 2:
+				tx["%s_%d" % [a, t]] = load("res://assets/art/sprites/%s/%s_%d.png" % [key, a, t])
+		cmd_sprites[key] = {"meta": meta, "tex": tx}
 
 
 # ---------------------------------------------------------------- loop
@@ -120,6 +136,11 @@ func _process(delta: float) -> void:
 	for e in effects:
 		e.t += delta
 	effects = effects.filter(func(e): return e.t < e.dur)
+	for st in cmd_anim:
+		st.t += delta
+	for c in corpses:
+		c.t += delta
+	corpses = corpses.filter(func(c): return c.t < 3.0)
 	if not started:
 		countdown -= delta
 		if countdown <= 0.0:
@@ -152,7 +173,41 @@ func _process(delta: float) -> void:
 		_consume_events()
 		if sim.result != -2:
 			break
+	_update_cmd_anims()
 	queue_redraw()
+
+
+func _update_cmd_anims() -> void:
+	for team in 2:
+		var c := sim.commander(team)
+		if c == null or not cmd_sprites.has(c.unit):
+			continue
+		var st: Dictionary = cmd_anim[team]
+		var meta: Dictionary = cmd_sprites[c.unit].meta
+		var tgt = sim.get_ent(c.target_id)
+		var moved: Vector2 = c.pos - prev_pos.get(c.id, c.pos)
+		if c.moving and moved.length() > 0.0005:
+			st.dir = moved.normalized()
+		elif tgt != null and tgt.alive:
+			st.dir = (tgt.pos - c.pos).normalized()
+		var busy: bool = (st.name == "attack" or st.name == "ult") and st.t < meta.anims[st.name].frames / float(meta.anims[st.name].fps)
+		if busy:
+			continue
+		# Start the swing a little before the blow lands so the strike frame meets the hit.
+		if tgt != null and tgt.alive and sim._in_range(c, tgt) and c.cooldown <= 0.5 and not c.moving:
+			st.name = "attack"
+			st.t = 0.0
+			continue
+		var want := "walk" if c.moving else "idle"
+		if st.name != want:
+			st.name = want
+			st.t = 0.0
+
+
+func _dir_row(d: Vector2) -> Array:
+	var ang := rad_to_deg(atan2(absf(d.x), d.y))
+	var row := clampi(int(round(ang / 45.0)), 0, 4)
+	return [row, d.x < -0.05]
 
 
 func _snapshot_positions() -> void:
@@ -202,6 +257,9 @@ func _consume_events() -> void:
 				elif is_tower and tgt.team == 0:
 					shake = maxf(shake, 2.5)
 			"death":
+				if ev.kind == "commander" and cmd_sprites.has(ev.unit):
+					corpses.append({"unit": ev.unit, "team": ev.team, "pos": ev.pos, "dir": cmd_anim[ev.team].dir, "t": 0.0})
+					cmd_anim[ev.team].name = "idle"
 				effects.append({"kind": "puff", "pos": ev.pos, "t": 0.0, "dur": 0.45,
 					"color": D.TEAM_COLORS[ev.team] if ev.team >= 0 else C_GOLD})
 				if ev.kind == "tower" or ev.kind == "king":
@@ -252,6 +310,8 @@ func _consume_events() -> void:
 					_banner("LEVEL %d" % ev.level, "Pick a perk", C_GOLD, 1.0)
 				effects.append({"kind": "ring", "pos": _cmd_pos(ev.team), "t": 0.0, "dur": 0.7, "radius": 1.8, "color": C_GOLD})
 			"ult":
+				cmd_anim[ev.team].name = "ult"
+				cmd_anim[ev.team].t = 0.0
 				shake = maxf(shake, 9.0)
 				hitstop = maxf(hitstop, 0.08)
 				if ev.kind == "volley":
@@ -518,6 +578,7 @@ func _draw_world() -> void:
 	for e in sim.ents:
 		list.append(e)
 	list.sort_custom(func(a, b): return (a.pos.y + (100.0 if a.air else 0.0)) < (b.pos.y + (100.0 if b.air else 0.0)))
+	_draw_corpses()
 	# Shadows first.
 	for e in list:
 		if not e.alive or e.kind == "tower" or e.kind == "king":
@@ -569,6 +630,24 @@ func _draw_unit(e) -> void:
 	var t: Texture2D
 	var base_h: float
 	var is_cmd: bool = e.kind == "commander"
+	if is_cmd and cmd_sprites.has(e.unit):
+		_ellipse_outline(p, tw * 0.95, th * 0.55, C_GOLD, 3.0)
+		if sim.tick < sim.shield_until[e.team]:
+			_ellipse(p + Vector2(0, -th), tw * 3.5, th * 3.5, Color(C_GOLD, 0.12))
+			_ellipse_outline(p + Vector2(0, -th), tw * 3.5, th * 3.5, Color(C_GOLD, 0.7), 3.0)
+		var col2 := Color(2.0, 2.0, 2.0) if flash.has(e.id) else (Color(0.6, 0.85, 1.4) if e.frozen > 0.0 else Color.WHITE)
+		var drop := 0.0
+		if e.deploy > 0.0:
+			drop = clampf(e.deploy, 0.0, 1.0) * 40.0
+		var hgt := _draw_cmd_sprite(e.unit, e.team, cmd_anim[e.team], p + Vector2(0, -drop), col2)
+		var head2 := p + Vector2(0, -hgt - 4)
+		draw_circle(head2, 5.0, D.TEAM_COLORS[e.team])
+		draw_arc(head2, 5.0, 0, TAU, 12, C_INK, 2.0)
+		_hp_bar(head2 + Vector2(-22, -14), 44, e.hp / e.max_hp, e.team)
+		var lvl2: int = sim.level[e.team]
+		for i in 3:
+			draw_circle(head2 + Vector2(-12 + i * 12, -24), 4.0, C_GOLD if i < lvl2 else Color("#3A3F55"))
+		return
 	if is_cmd:
 		t = tex["cmd_%s_%d" % [e.unit, e.team]]
 		base_h = th * 3.0
@@ -617,6 +696,36 @@ func _draw_unit(e) -> void:
 		var lvl: int = sim.level[e.team]
 		for i in 3:
 			draw_circle(head + Vector2(-12 + i * 12, -24), 4.0, C_GOLD if i < lvl else Color("#3A3F55"))
+
+
+const CMD_UNIT_TILES := 1.0  # one Blender unit = this many tiles on screen
+
+
+func _draw_cmd_sprite(unit: String, team: int, st: Dictionary, p: Vector2, col: Color) -> float:
+	var cs: Dictionary = cmd_sprites[unit]
+	var meta: Dictionary = cs.meta
+	var a: Dictionary = meta.anims[st.name]
+	var fi := int(st.t * a.fps)
+	if a.loop:
+		fi = fi % int(a.frames)
+	else:
+		fi = mini(fi, int(a.frames) - 1)
+	var rf: Array = _dir_row(st.dir)
+	var cell: float = meta.cell
+	var sc: float = CMD_UNIT_TILES * tw / meta.px_per_unit
+	var pivot := Vector2(meta.pivot[0], meta.pivot[1])
+	var texr: Texture2D = cs.tex["%s_%d" % [st.name, team]]
+	draw_set_transform(p + _shake_offset(), 0.0, Vector2(sc * (-1.0 if rf[1] else 1.0), sc))
+	draw_texture_rect_region(texr, Rect2(-pivot, Vector2(cell, cell)), Rect2(fi * cell, rf[0] * cell, cell, cell), col)
+	draw_set_transform(_shake_offset())
+	return 2.35 * CMD_UNIT_TILES * tw
+
+
+func _draw_corpses() -> void:
+	for c in corpses:
+		var fade := clampf((3.0 - c.t) / 0.8, 0.0, 1.0)
+		var st := {"name": "death", "t": c.t, "dir": c.dir}
+		_draw_cmd_sprite(c.unit, c.team, st, to_screen(c.pos), Color(1, 1, 1, fade))
 
 
 func _shake_offset() -> Vector2:

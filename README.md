@@ -13,6 +13,18 @@ Design doc: https://claude.ai/artifact/A4HT89n5XnabEneaPnJhPc · Art canvas: htt
 - War Omens at 1:30: Blood Moon, Gold Rush, Rally Horn; overtime with double Valor
 - Bot opponent (Easy / Normal / Hard)
 
+## Art pipeline (3D → sprites)
+
+Commanders are modelled, rigged and animated in Blender from scratch, then rendered from the fixed game camera (45°) into sprite atlases: 5 facings (mirrored for the other 3) × idle/walk/attack/ult/death, blue and red teams.
+
+```
+python -m venv bvenv && bvenv/bin/pip install bpy==5.3.0 pillow
+bvenv/bin/python tools/blender/inspect_model.py out/inspect      # turnaround check
+bvenv/bin/python tools/blender/pose_check.py out/poses           # contact sheet per animation
+bvenv/bin/python tools/blender/render_sprites.py .               # assets/art/sprites/vael/*
+bvenv/bin/python tools/blender/render_preview.py out/vael.mp4    # real-speed preview
+```
+
 ## Layout
 
 - `scripts/sim/battle_sim.gd`: deterministic battle simulation (20 ticks/s), no nodes
