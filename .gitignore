@@ -1,0 +1,5 @@
+.godot/
+build/
+*.apk
+/android/
+export_credentials.cfg

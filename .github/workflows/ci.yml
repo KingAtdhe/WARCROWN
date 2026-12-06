@@ -1,0 +1,31 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+env:
+  GODOT_VERSION: "4.7.2"
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download Godot ${{ env.GODOT_VERSION }}-stable
+        run: |
+          curl -sSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"
+          unzip -q godot.zip
+          mv "Godot_v${GODOT_VERSION}-stable_linux.x86_64" godot
+          chmod +x godot
+      - name: Import project
+        run: ./godot --headless --path . --import
+      - name: Battle tests (determinism + 30 bot-vs-bot matches)
+        run: |
+          WC_MATCHES=30 ./godot --headless --path . --script res://tests/run_tests.gd 2>&1 | tee tests.log
+          test "${PIPESTATUS[0]}" -eq 0
+          ! grep -E "SCRIPT ERROR|^ERROR" tests.log
+      - name: Battle scene smoke run (demo mode)
+        run: |
+          WC_AUTOSTART=1 WC_DEMO=1 WC_TIMESCALE=8 ./godot --headless --path . --fixed-fps 60 --quit-after 3000 2>&1 | tee run.log
+          ! grep -E "SCRIPT ERROR" run.log
